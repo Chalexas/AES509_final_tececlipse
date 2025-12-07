@@ -1,133 +1,196 @@
 """
-AES 509 Final Project Example
-Demonstrates the usage of the tececlipse.tec_tools module.
+examples/example.py
 
-Run from the project root as:
+AES509 Final Project — TEC Eclipse Example Script
 
-    python -m examples.example
+- Synthetic ZTEC test (dummy data)
+- Real TEC data for AREQ, BOGT, CORD, SANT (May 14–17, 2022)
+- Plots:
+    • Diurnal TEC
+    • ΔTEC (%)
+    • ZTEC
+    • ROTI (all stations)
+    • dTEC/dt (all stations)
+    • OMNI parameters (stacked)
 
-or from inside the examples folder as:
-
-    python example.py
+Run inside project root as:
+    %run examples/example.py
 """
 
 from pathlib import Path
-import pandas as pd
+import sys
+
 import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+# Ensure we can import tececlipse package
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from tececlipse.tec_tools import (
     read_tec_file,
     read_omni_file,
-    compute_delta_eclipse,
+    compute_delta_tec,
     compute_ztec,
-    compute_rot,
     compute_roti,
+    compute_dtec_dt,
+    plot_diurnal_all,
     plot_dtec_all,
     plot_ztec_all,
-    plot_full_correlation_heatmap,
-    plot_crosscorr_all,
+    plot_roti_all,
+    plot_dtec_dt_all,
+    plot_omni,
+    ECLIPSE_START,
+    ECLIPSE_MAX,
+    ECLIPSE_END,
 )
+
+DATA_DIR = PROJECT_ROOT / "data"
+
+# 🔧 FIX: save inside examples/example_output instead of project root
+EXAMPLES_DIR = Path(__file__).resolve().parent
+OUTPUT_DIR = EXAMPLES_DIR / "example_output"
+OUTPUT_DIR.mkdir(exist_ok=True)
+
+STATIONS = ["AREQ", "BOGT", "CORD", "SANT"]
+
+
+def synthetic_ztec_test():
+    """Small synthetic test for ZTEC using dummy data (for rubric)."""
+    print("Running synthetic ZTEC test (dummy data)...")
+    t = pd.date_range("2022-01-01", periods=60, freq="T")
+    tec = 20 + 2.0 * np.sin(2 * np.pi * np.arange(60) / 60.0)
+    df = pd.DataFrame({"TEC": tec}, index=t)
+    z = compute_ztec(df)
+    print("Synthetic ZTEC head:")
+    print(z.head(), "\n")
+
+
+def load_station_all_days(station: str) -> pd.DataFrame:
+    """
+    Load May14–May17 TEC for one station and merge into a single DataFrame.
+    """
+    frames = []
+    for day in ["May14", "May15", "May16", "May17"]:
+        file = DATA_DIR / f"{station}_{day}.csv"
+        if not file.exists():
+            raise FileNotFoundError(f"Missing TEC file: {file}")
+        df = read_tec_file(file)
+        frames.append(df)
+
+    merged = pd.concat(frames).sort_index()
+    return merged
 
 
 def main():
-    print("=== Running TEC Eclipse Example ===")
+    print("=== AES509 Final Project Example ===")
 
-    # ------------------------------------------------------------------
-    # Set up paths (robust, works on Windows and Linux)
-    # ------------------------------------------------------------------
-    here = Path(__file__).resolve().parent              # .../examples
-    project_root = here.parent                          # .../AES509_final_tececlipse
-    data_dir = project_root / "data"
-    out_dir = here / "example_output"
+    # -----------------------------------------------------------
+    # 0. Synthetic ZTEC test
+    # -----------------------------------------------------------
+    synthetic_ztec_test()
 
-    # Create output directory if it doesn't exist
-    out_dir.mkdir(exist_ok=True)
+    # -----------------------------------------------------------
+    # 1. Load TEC data for all stations
+    # -----------------------------------------------------------
+    print("Loading TEC for stations...")
+    station_data: dict[str, pd.DataFrame] = {}
+    for st in STATIONS:
+        df = load_station_all_days(st)
+        station_data[st] = df
+        print(f"{st}: {len(df)} samples")
 
-    # ------------------------------------------------------------------
-    # Load TEC files
-    # ------------------------------------------------------------------
-    eclipse_path = data_dir / "areqecli.txt"
-    quiet_path   = data_dir / "areqquit.txt"
+    # -----------------------------------------------------------
+    # 2. Compute ΔTEC, ZTEC, ROTI, dTEC/dt for each station
+    # -----------------------------------------------------------
+    delta_dict = {}
+    ztec_dict = {}
+    roti_dict = {}
+    dtecdt_dict = {}
 
-    if not eclipse_path.exists():
-        raise FileNotFoundError(f"Missing TEC file: {eclipse_path}")
-    if not quiet_path.exists():
-        raise FileNotFoundError(f"Missing TEC file: {quiet_path}")
+    for st, df in station_data.items():
+        delta_dict[st] = compute_delta_tec(df)
+        ztec_dict[st] = compute_ztec(df)
+        roti_dict[st] = compute_roti(df["TEC"])
+        dtecdt_dict[st] = compute_dtec_dt(df["TEC"])
 
-    eclipse = read_tec_file(eclipse_path)
-    quiet   = read_tec_file(quiet_path)
+    # -----------------------------------------------------------
+    # 3. Plot TEC products (all stations)
+    # -----------------------------------------------------------
+    print("Plotting TEC products...")
 
-    print("Loaded TEC eclipse + quiet-day data.")
-    print(eclipse.head())
-
-    # ------------------------------------------------------------------
-    # Compute TEC metrics
-    # ------------------------------------------------------------------
-    delta, quiet_df, eclipse_df = compute_delta_eclipse(eclipse)
-    ztec = compute_ztec(eclipse)
-
-    rot  = compute_rot(eclipse)
-    roti = compute_roti(rot)
-
-    # (You can print summaries if you like)
-    print("Computed ΔTEC, ZTEC, ROT, ROTI.")
-
-    # ------------------------------------------------------------------
-    # Load OMNI data
-    # ------------------------------------------------------------------
-    omni_path = data_dir / "omn_parameter.txt"
-    if not omni_path.exists():
-        raise FileNotFoundError(f"Missing OMNI file: {omni_path}")
-
-    omni = read_omni_file(omni_path)
-    print("Loaded OMNI data.")
-    print(omni.head())
-
-    # ------------------------------------------------------------------
-    # Plot ΔTEC
-    # ------------------------------------------------------------------
-    fig1, ax1 = plot_dtec_all(
-        {"AREQ": delta},
-        start="2022-05-15",
-        end="2022-05-16",
+    # Diurnal TEC
+    fig, ax = plot_diurnal_all(
+        station_data,
+        eclipse_start=ECLIPSE_START,
+        eclipse_max=ECLIPSE_MAX,
+        eclipse_end=ECLIPSE_END,
+        save=OUTPUT_DIR / "tec_diurnal_all.png",
     )
-    fig1.savefig(out_dir / "areq_delta.png", dpi=300)
-    print(f"Saved: {out_dir / 'areq_delta.png'}")
+    plt.show()
 
-    # ------------------------------------------------------------------
-    # Plot ZTEC
-    # ------------------------------------------------------------------
-    fig2, ax2 = plot_ztec_all(
-        {"AREQ": ztec},
-        start="2022-05-15",
-        end="2022-05-16",
+    # ΔTEC
+    fig, ax = plot_dtec_all(
+        delta_dict,
+        eclipse_start=ECLIPSE_START,
+        eclipse_max=ECLIPSE_MAX,
+        eclipse_end=ECLIPSE_END,
+        save=OUTPUT_DIR / "dtec_all.png",
     )
-    fig2.savefig(out_dir / "areq_ztec.png", dpi=300)
-    print(f"Saved: {out_dir / 'areq_ztec.png'}")
+    plt.show()
 
-    # ------------------------------------------------------------------
-    # Correlation Heatmap: TEC vs OMNI
-    # ------------------------------------------------------------------
-    plot_full_correlation_heatmap(
-        {"AREQ": eclipse},
-        omni,
-        save=out_dir / "tec_omni_corr.png",
+    # ZTEC
+    fig, ax = plot_ztec_all(
+        ztec_dict,
+        eclipse_start=ECLIPSE_START,
+        eclipse_max=ECLIPSE_MAX,
+        eclipse_end=ECLIPSE_END,
+        save=OUTPUT_DIR / "ztec_all.png",
     )
-    print(f"Saved: {out_dir / 'tec_omni_corr.png'}")
+    plt.show()
 
-    # ------------------------------------------------------------------
-    # Cross-correlation plots
-    # ------------------------------------------------------------------
-    plot_crosscorr_all(
-        eclipse,
-        omni,
-        station="AREQ",
-        save=out_dir / "tec_crosscorr.png",
+    # ROTI
+    fig, ax = plot_roti_all(
+        roti_dict,
+        eclipse_start=ECLIPSE_START,
+        eclipse_max=ECLIPSE_MAX,
+        eclipse_end=ECLIPSE_END,
+        save=OUTPUT_DIR / "roti_all.png",
     )
-    print(f"Saved: {out_dir / 'tec_crosscorr.png'}")
+    plt.show()
 
-    print("=== Example completed successfully ===")
-    print(f"All output saved in: {out_dir}")
+    # dTEC/dt
+    fig, ax = plot_dtec_dt_all(
+        dtecdt_dict,
+        eclipse_start=ECLIPSE_START,
+        eclipse_max=ECLIPSE_MAX,
+        eclipse_end=ECLIPSE_END,
+        save=OUTPUT_DIR / "dtecdt_all.png",
+    )
+    plt.show()
+
+    # -----------------------------------------------------------
+    # 4. Load OMNI data and plot
+    # -----------------------------------------------------------
+    print("Loading OMNI...")
+    omni_file = DATA_DIR / "omn_parameter.txt"
+    omni = read_omni_file(omni_file)
+
+    # Restrict to TEC date range
+    omni_seg = omni.loc["2022-05-14":"2022-05-17"]
+
+    fig, axs = plot_omni(
+        omni_seg,
+        eclipse_start=ECLIPSE_START,
+        eclipse_max=ECLIPSE_MAX,
+        eclipse_end=ECLIPSE_END,
+        save=OUTPUT_DIR / "omni_all.png",
+    )
+    plt.show()
+
+    print("=== Example Complete ===")
 
 
 if __name__ == "__main__":
